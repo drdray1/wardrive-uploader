@@ -40,7 +40,7 @@ class NullBackend:
     available = True
 
     def __init__(self, **_):
-        log.warning("display: using NullBackend (no hardware output)")
+        log.info("display: using NullBackend (no hardware output)")
 
     def set_pixel(self, x, y, on):
         pass
@@ -130,7 +130,22 @@ class Smbus2Backend:
         self.show()
 
 
+def i2c_bus_present():
+    """True if a Linux I2C character device exists. Used to skip hardware
+    probes on machines with no Scroll pHAT / I2C disabled (Cardputer Zero)."""
+    import os
+    for n in range(0, 8):
+        if os.path.exists("/dev/i2c-{}".format(n)):
+            return True
+    return False
+
+
 def make_backend(prefer="auto", rotate=0):
+    # No I2C bus: skip scrollphat/smbus entirely so a headless box (or TUI-only
+    # install) never touches I2C and never logs bus errors.
+    if prefer == "auto" and not i2c_bus_present():
+        log.info("display: no I2C bus present; using NullBackend")
+        return NullBackend()
     order = []
     if prefer in ("auto", "scrollphat"):
         order.append(ScrollphatBackend)

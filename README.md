@@ -8,6 +8,10 @@ the originals — all signalled live on the little LED matrix. No keyboard, no m
 **Plug card in → wait a few seconds → unplug when it shows the ⬆ (safe to remove).** The
 merge and uploads finish on their own in the background, with the card already out.
 
+Prefer a keyboard? An **SSH terminal UI** (`--tui`) does the same discover / archive / merge /
+upload flow on a Cardputer Zero or any Linux box with a USB SD reader — no Scroll pHAT, no
+I²C, and no systemd appliance required. See [SSH TUI](#ssh-tui-cardputer-zero--no-scroll-phat).
+
 ## Features
 
 - **Minimal card time** — while the card is in, it only copies the logs off and archives the
@@ -21,6 +25,7 @@ merge and uploads finish on their own in the background, with the card already o
   (total networks captured, runs, last run) — no network calls.
 - **Two copies of every run** — archived on the card *and* permanently on the Pi.
 - **One-command install** + systemd service; runs headless on boot.
+- **SSH TUI** (`--tui`) for Cardputer Zero and other Linux boxes with no Scroll pHAT.
 
 ---
 
@@ -70,6 +75,93 @@ reboot once** so the display lights up:
 ```bash
 sudo reboot
 ```
+
+---
+
+## SSH TUI (Cardputer Zero / no Scroll pHAT)
+
+Use this path when you SSH into an arm64 Linux device, plug in a USB SD-card dongle, and
+want an interactive menu. The TUI is stdlib `curses` (nothing extra to compile) and works
+in a normal SSH session, including modest terminal sizes.
+
+It does **not** need a Scroll pHAT, I²C, disabled desktop automount, or the background
+systemd service.
+
+### Cardputer Zero setup
+
+```bash
+ssh <user>@cardputer-zero.local
+git clone https://github.com/drdray1/wardrive-uploader.git
+cd wardrive-uploader
+
+# User install: venv + ~/.config/wardrive-uploader/config.ini
+./install.sh --tui-only
+
+# Or system-wide config at /etc/wardrive-uploader (still no I2C / systemd):
+# sudo ./install.sh --tui-only
+# --no-appliance is an alias for --tui-only
+```
+
+`--tui-only` skips I²C enable, the USB automount udev rule, Scroll pHAT packages, and the
+systemd unit. Desktop automount under `/media/...` or `/run/media/...` is fine: the TUI
+reuses an existing mount and does not mount the same card twice.
+
+If `python3-venv` is missing:
+
+```bash
+sudo apt-get install python3-venv python3-pip exfatprogs
+```
+
+Lightweight venv without the installer:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install requests pyudev
+mkdir -p ~/.config/wardrive-uploader ~/.local/share/wardrive-uploader/archive
+cp config.example.ini ~/.config/wardrive-uploader/config.ini
+chmod 600 ~/.config/wardrive-uploader/config.ini
+# Point [archive] local_dir at the user archive path above, then add API keys.
+```
+
+### Run the TUI
+
+```bash
+# Card already auto-mounted (typical desktop / Cardputer session):
+.venv/bin/python src/main.py --tui
+
+# Need to mount an unmounted partition:
+sudo .venv/bin/python src/main.py --tui
+
+# Start on a known mountpoint:
+.venv/bin/python src/main.py --tui --path /media/$USER/WARDRIVE
+```
+
+User installs read `~/.config/wardrive-uploader/config.ini` when `/etc/wardrive-uploader/config.ini`
+is absent. `WARDRIVE_CONFIG` overrides both.
+
+### TUI keys
+
+| Key | Action |
+|-----|--------|
+| `r` | Refresh USB / removable volumes |
+| `j` / `k` or arrows | Select a partition |
+| `Enter` / `s` | Scan the selection and preview WiGLE files |
+| `p` | Type a mounted path instead of a device node |
+| `d` | Dry run: copy + merge locally; leave originals on the card; no upload |
+| `u` | Process & upload: copy, archive originals into `oncard_folder`, sync/unmount, then merge + gzip + upload |
+| `t` | Retry pending / failed uploads |
+| `q` | Quit (pending uploads resume the next time the TUI starts) |
+
+The header shows whether WiGLE and wdgowars credentials are **configured** or **missing**
+(never the key values), plus local archive stats and any pending runs. After a successful
+process run the TUI prints **Safe to remove card** once the volume is synced and unmounted.
+If unmount needs extra permission, it tells you to eject first.
+
+Stages: Scanning → Copying → Safe to remove → Merging → Uploading (progress bar) → Done/Error,
+with per-service WiGLE vs wdgowars results and a live log pane.
+
+The original appliance flags (`--once`, `--dry-run`, `--test-display`, and the systemd
+service) are unchanged.
 
 ---
 
@@ -168,6 +260,9 @@ sudo systemctl restart wardrive-uploader
 | Uploads fail, clock looks wrong | Zero W has no RTC — give it a minute on Wi‑Fi to sync NTP (`timedatectl`). |
 | Want to test without a card | `sudo .venv/bin/python src/main.py --test-display` cycles every status. |
 | Dry run a real card | `sudo .venv/bin/python src/main.py --dry-run /dev/sda1` (no upload, no archive). |
+| TUI: card unmounted and not root | Re-run with `sudo`, or mount the card first (`/media` / `/run/media` is reused as-is). |
+| TUI: no Scroll pHAT / I²C | Expected on Cardputer Zero. `--tui` never opens I²C; appliance mode falls back to a no-op display. |
+| Want TUI only, no appliance | `./install.sh --tui-only` (or `--no-appliance`). Does not enable I²C or install systemd. |
 
 ---
 
@@ -203,7 +298,7 @@ sudo systemctl restart wardrive-uploader
   uploads are re‑queued automatically (periodically and on reboot) until they succeed
   or hit `max_attempts`, so a flaky network never loses data.
 
-Run the offline tests with `python3 tests/test_merge.py`.
+Run the offline tests with `python3 tests/test_merge.py` and `python3 tests/test_tui.py`.
 
 ---
 

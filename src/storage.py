@@ -43,6 +43,95 @@ def unmount(mountpoint):
     log.error("could not unmount %s", mountpoint)
 
 
+def find_mountpoint(devnode):
+    """Return the existing mountpoint for `devnode`, or None if unmounted."""
+    from devices import find_mountpoint as _find
+    return _find(devnode)
+
+
+def is_mounted(mountpoint):
+    if not mountpoint:
+        return False
+    try:
+        with open("/proc/mounts", "r", encoding="utf-8") as f:
+            for line in f:
+                bits = line.split()
+                if len(bits) >= 2 and bits[1].replace("\\040", " ") == mountpoint:
+                    return True
+    except OSError:
+        pass
+    return os.path.ismount(mountpoint)
+
+
+def ensure_mounted(devnode):
+    """Use an existing mount if present; otherwise mount via `mount()`.
+
+    Returns (mountpoint, we_mounted). `we_mounted` is True only when this call
+    mounted the device (so the caller knows whether it owns the unmount).
+    Raises PermissionError with a hint when an unprivileged user cannot mount.
+    """
+    existing = find_mountpoint(devnode)
+    if existing:
+        log.info("%s already mounted at %s - reusing", devnode, existing)
+        return existing, False
+    try:
+        return mount(devnode), True
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or e.stdout or str(e)).strip()
+        if os.geteuid() != 0:
+            raise PermissionError(
+                "Cannot mount {dev}: need root/sudo, or mount the card first "
+                "(desktop automount under /media or /run/media is fine). {err}"
+                .format(dev=devnode, err=err)
+            ) from e
+        raise
+    except OSError as e:
+        if os.geteuid() != 0:
+            raise PermissionError(
+                "Cannot mount {dev}: {err}. Re-run with sudo or mount the card first."
+                .format(dev=devnode, err=e)
+            ) from e
+        raise
+
+
+def sync_storage():
+    try:
+        subprocess.run(["sync"], check=False)
+    except OSError:
+        pass
+
+
+def release_mount(mountpoint, devnode=None, we_mounted=False, was_mounted=False):
+    """Sync and unmount so the card is safe to pull.
+
+    Always tries to unmount after a real process run: we either mounted it
+    ourselves, or the desktop had it mounted and the user still needs a clean
+    eject. If unmount fails (permissions), leave it synced and report False.
+    Returns True if the volume is no longer mounted.
+    """
+    if not mountpoint:
+        return True
+    sync_storage()
+    if not (we_mounted or was_mounted or is_mounted(mountpoint)):
+        return True
+    unmount(mountpoint)
+    if not is_mounted(mountpoint):
+        return True
+    # Desktop automount often wants udisksctl rather than a raw umount.
+    target = devnode or mountpoint
+    try:
+        cmd = (["udisksctl", "unmount", "-b", devnode] if devnode
+               else ["umount", mountpoint])
+        subprocess.run(cmd, check=False, capture_output=True, text=True)
+    except OSError:
+        pass
+    sync_storage()
+    gone = not is_mounted(mountpoint)
+    if not gone:
+        log.warning("still mounted at %s after unmount attempts", mountpoint)
+    return gone
+
+
 def archive_on_card(files, mountpoint, folder, stamp):
     """Move source files into <mountpoint>/<folder>/<stamp>/, leaving the
     wardrive folder empty. Returns the destination dir."""
