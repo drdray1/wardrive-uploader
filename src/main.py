@@ -10,6 +10,8 @@ Run modes:
   --once DEV       process a single device node and exit (e.g. /dev/sda1)
   --dry-run DEV    process but do NOT upload or move/archive originals
   --test-display   cycle the Scroll pHAT through every status, then exit
+  --tui            interactive terminal UI (SSH / no Scroll pHAT)
+  --tui --path DIR scan DIR (a mounted card path) when the TUI starts
 """
 import argparse
 import logging
@@ -202,9 +204,20 @@ def main(argv=None):
                         help="process DEV but do not upload or archive originals")
     parser.add_argument("--test-display", action="store_true",
                         help="cycle the Scroll pHAT through all states and exit")
+    parser.add_argument("--tui", action="store_true",
+                        help="interactive terminal UI for SSH / no Scroll pHAT")
+    parser.add_argument("--path", metavar="PATH",
+                        help="with --tui, scan this mounted card directory")
     args = parser.parse_args(argv)
 
     cfg = Config()
+
+    if args.tui:
+        from tui import run_tui
+        return run_tui(cfg, initial_path=args.path)
+    if args.path:
+        parser.error("--path requires --tui")
+
     display = disp.Display(
         brightness=cfg.getint("display", "brightness") or 128,
         rotate=cfg.getint("display", "rotate"))

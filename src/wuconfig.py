@@ -7,6 +7,7 @@ import configparser
 import os
 
 DEFAULT_CONFIG_PATH = "/etc/wardrive-uploader/config.ini"
+USER_CONFIG_PATH = os.path.expanduser("~/.config/wardrive-uploader/config.ini")
 
 # Defaults applied when a key is missing from the ini file.
 _DEFAULTS = {
@@ -69,12 +70,13 @@ _DEFAULTS = {
 
 class Config:
     def __init__(self, path=None):
-        self.path = path or os.environ.get("WARDRIVE_CONFIG", DEFAULT_CONFIG_PATH)
+        self.path = path or _resolve_config_path()
         self._cp = configparser.ConfigParser()
         # Seed defaults so reads never KeyError.
         self._cp.read_dict(_DEFAULTS)
         if os.path.exists(self.path):
             self._cp.read(self.path)
+
 
     def get(self, section, key):
         return self._cp.get(section, key, fallback=_DEFAULTS.get(section, {}).get(key, ""))
@@ -91,3 +93,15 @@ class Config:
     def getlist(self, section, key):
         raw = self.get(section, key)
         return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def _resolve_config_path():
+    """WARDRIVE_CONFIG wins; else system config; else a user-level TUI config."""
+    env = os.environ.get("WARDRIVE_CONFIG")
+    if env:
+        return env
+    if os.path.exists(DEFAULT_CONFIG_PATH):
+        return DEFAULT_CONFIG_PATH
+    if os.path.exists(USER_CONFIG_PATH):
+        return USER_CONFIG_PATH
+    return DEFAULT_CONFIG_PATH
