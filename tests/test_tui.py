@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -101,6 +102,8 @@ class FakeCfg:
             "retention_mb": 500,
             "max_upload_mb": 55,
             "gzip_level": 1,
+            "max_attempts": 10,
+            "retries": 1,
         }.get(key, 0)
 
     def getlist(self, section, key):
@@ -296,6 +299,61 @@ def test_pending_runs_listed():
     snap = ctl.snapshot()
     assert snap["archive"]["pending"] == 1
     assert len(snap["pending"]) == 1
+
+
+def test_pending_backfill_when_second_uploader_is_configured():
+    archive = tempfile.mkdtemp()
+    part = "wardrive_marauder_20260101-000000.csv.gz"
+    storage.update_meta(os.path.join(archive, "marauder", "20260101-000000"), {
+        "stamp": "20260101-000000", "device": "marauder",
+        "parts": [part], "sources": ["wardrive_0.log"],
+        "uploads": {part: {"wdgowars": {"ok": True}}},
+        "attempts": 10, "upload_complete": True,
+    })
+    storage.update_meta(os.path.join(archive, "marauder", "20260102-000000"), {
+        "stamp": "20260102-000000", "device": "marauder",
+        "parts": [part], "sources": ["wardrive_0.log"],
+        "uploads": {}, "upload_complete": False, "dry_run": True,
+    })
+    # Both services configured: the finished wdgowars-only run needs WiGLE.
+    pending = list_pending_runs(archive, FakeCfg(archive, wigle=True, wars=True))
+    assert len(pending) == 1
+    assert pending[0]["stamp"] == "20260101-000000"
+    # Only wdgowars configured: that run already succeeded there, and the
+    # dry-run archive is never queued for a live upload.
+    pending_wars = list_pending_runs(archive, FakeCfg(archive, wigle=False, wars=True))
+    assert pending_wars == []
+    ctl = TuiController(FakeCfg(archive, wigle=True, wars=True), list_devices=lambda: [])
+    snap = ctl.snapshot()
+    assert snap["archive"]["pending"] == 1
+    assert len(snap["pending"]) == 1
+
+
+def test_partial_credentials_do_not_block_upload():
+    card = _card_dir()
+    archive = tempfile.mkdtemp()
+    ctl = TuiController(FakeCfg(archive, wigle=False, wars=True),
+                        mount_ops=FakeMount(), list_devices=lambda: [])
+    ctl.set_manual_path(card)
+    assert ctl.start_process() is True
+    deadline = time.time() + 5
+    while ctl.snapshot()["busy"] and time.time() < deadline:
+        time.sleep(0.05)
+    snap = ctl.snapshot()
+    assert not snap["busy"]
+    assert "missing credentials" not in (snap["error"] or "")
+    assert snap["stage"] != "error"
+    assert any("wigle" in line and "backfill" in line for line in snap["log"])
+
+
+def test_zero_credentials_refuse_upload():
+    archive = tempfile.mkdtemp()
+    ctl = TuiController(FakeCfg(archive, wigle=False, wars=False),
+                        list_devices=lambda: [])
+    assert ctl.start_process() is False
+    snap = ctl.snapshot()
+    assert snap["stage"] == "error"
+    assert "no uploaders configured" in snap["error"]
 
 
 def test_display_null_without_i2c():

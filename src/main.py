@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import display as disp
 import merge
+import pending
 import storage
 import upload
 from upload_manager import UploadManager
@@ -164,6 +165,15 @@ def run_service(cfg, display):
     names = [u.name for u in manager.uploaders]
     log.info("uploaders enabled: %s (required: %s)",
              names or "NONE", sorted(manager.required) or "none")
+    if not names:
+        log.error("no uploaders configured (add WiGLE or wdgowars API keys)")
+    else:
+        skipped = pending.skipped_uploader_names(cfg)
+        if skipped:
+            log.warning(
+                "unconfigured uploader(s) skipped: %s - "
+                "archived runs backfill automatically once credentials are added",
+                ", ".join(skipped))
     if cfg.getbool("stats", "enabled"):
         _start_stats_ticker(cfg, display)
     appliance = Appliance(cfg, display, manager)

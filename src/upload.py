@@ -158,8 +158,25 @@ def upload_with_retry(uploader, path, retries=3, backoff=5):
     return last or Result(uploader.name, False, "no attempts made")
 
 
+# Re-export pending helpers so existing `import upload` callers keep working.
+from pending import (  # noqa: E402
+    SKIP_NOTE as _SKIP_NOTE,
+    configured_uploader_names,
+    run_is_pending,
+    skipped_uploader_names,
+    upload_gate,
+    uploader_attempt_count,
+    uploader_seen,
+    uploader_succeeded,
+)
+
+
 def build_uploaders(cfg):
-    """Instantiate enabled uploaders from config."""
+    """Instantiate enabled uploaders that have credentials.
+
+    An enabled uploader with blank keys is skipped (and logged) rather than
+    failing the run. It is picked up automatically once the keys are filled in.
+    """
     uploaders = []
     if cfg.getbool("wigle", "enabled"):
         name = cfg.get("wigle", "api_name")
@@ -169,7 +186,7 @@ def build_uploaders(cfg):
                 name, token, donate=cfg.getbool("wigle", "donate"),
                 timeout=cfg.getint("upload", "timeout")))
         else:
-            log.warning("wigle enabled but api_name/api_token missing - skipping")
+            log.warning("wigle enabled but api_name/api_token missing - %s", _SKIP_NOTE)
     if cfg.getbool("wdgowars", "enabled"):
         key = cfg.get("wdgowars", "api_key")
         if key:
@@ -179,5 +196,5 @@ def build_uploaders(cfg):
                 timeout=cfg.getint("upload", "timeout"),
                 min_interval=cfg.getint("wdgowars", "min_interval_seconds")))
         else:
-            log.warning("wdgowars enabled but api_key missing - skipping")
+            log.warning("wdgowars enabled but api_key missing - %s", _SKIP_NOTE)
     return uploaders
