@@ -20,7 +20,8 @@ I²C, and no systemd appliance required. See [SSH TUI](#ssh-tui-cardputer-zero--
 - **gzip + smart splitting** — uploads are gzipped (`~6–8×`) and capped per file, so even a
   200 MB capture is usually a single upload per service.
 - **Parallel uploads** to WiGLE + wdgowars, **resumable** across failures and reboots
-  (per-part, per-service status tracked on disk).
+  (per-part, per-service status tracked on disk). Add a service's API keys later
+  and already-archived runs **backfill** that service automatically.
 - **Live status** on the Scroll pHAT, plus an **idle ticker** showing local archive stats
   (total networks captured, runs, last run) — no network calls.
 - **Two copies of every run** — archived on the card *and* permanently on the Pi.
@@ -177,7 +178,7 @@ Key options (see `config.example.ini` for the full list):
 
 | Option | Meaning |
 |--------|---------|
-| `[upload] required` | Uploaders that **must** succeed for a run to count as done (default `wigle`; wdgowars is best‑effort). |
+| `[upload] required` | Uploaders that **must** succeed **when configured** (default `wigle`; wdgowars is best‑effort). Blank keys are skipped, not a failure. |
 | `[upload] max_upload_mb` / `gzip` / `gzip_level` | Per‑file cap (default 55), gzip on/off (default on, caps the *compressed* size), and gzip level 1–9 (default 6 — the speed/size sweet spot on ARMv6). |
 | `[upload] retries` / `max_attempts` | Per‑pass retries (default 3) and background retry passes before giving up (default 10). |
 | `[merge] dedup` | `lines` (fast exact‑line, default), `none` (concatenate), or `fields` (MAC+FirstSeen, smallest/slowest). |
@@ -191,6 +192,13 @@ Key options (see `config.example.ini` for the full list):
 > wdgowars uses its documented REST API (`POST /api/upload-csv`, header `X-API-Key`, field
 > `file`, 60 MB cap, `.gz` accepted). It's non‑blocking by default, so even if it has a hiccup
 > WiGLE still succeeds and your logs are safe in the archives.
+
+You can leave either service's keys blank. As long as **one** enabled uploader has
+credentials, uploads go to that service and the log notes the one that was skipped.
+When you add the missing keys later (no need to flip `enabled` or edit `required`),
+the next launch — or `t` in the TUI — backfills every archived run that service
+hasn't successfully uploaded yet. A service that already succeeded is not sent
+again. Dry-run archives stay local and are not queued for a live upload.
 
 ---
 
@@ -296,9 +304,14 @@ sudo systemctl restart wardrive-uploader
   is tracked in `meta.json`, so retries only re‑send what actually failed.
 - **Durable uploads**: each run's status is tracked in `meta.json`. Failed/incomplete
   uploads are re‑queued automatically (periodically and on reboot) until they succeed
-  or hit `max_attempts`, so a flaky network never loses data.
+  or hit `max_attempts`, so a flaky network never loses data. Attempts are counted
+  **per uploader**, so adding WiGLE keys after a wdgowars-only run (or the reverse)
+  backfills just the new service — an older `upload_complete: true` or a used-up
+  `attempts` counter does not block it, and the service that already returned
+  `ok: true` is not uploaded again.
 
-Run the offline tests with `python3 tests/test_merge.py` and `python3 tests/test_tui.py`.
+Run the offline tests with `python3 tests/test_merge.py`, `python3 tests/test_tui.py`,
+and `python3 tests/test_upload.py`.
 
 ---
 

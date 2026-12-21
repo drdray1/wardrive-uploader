@@ -27,7 +27,9 @@ _DEFAULTS = {
         "min_interval_seconds": "60",   # cooldown wdgowars enforces between uploads
     },
     "upload": {
-        # Comma-separated uploaders that MUST succeed (others are best-effort).
+        # Comma-separated uploaders that MUST succeed when they are
+        # configured (others are best-effort). Blank keys are skipped, not a
+        # failure; those services backfill once credentials are added.
         "required": "wigle",
         "retries": "3",          # per-attempt retries within one upload pass
         "max_attempts": "10",    # background passes before giving up a run

@@ -53,6 +53,7 @@ prompt_keys() {
   local cfg="$1"
   echo
   warn "Add your API keys now (or edit $cfg later)."
+  warn "Blank keys are skipped until you fill them in; older runs then backfill automatically."
   read -r -p "    WiGLE API name  (blank to skip): " WN || true
   read -r -p "    WiGLE API token (blank to skip): " WT || true
   read -r -p "    wdgowars API key (blank to skip): " WK || true

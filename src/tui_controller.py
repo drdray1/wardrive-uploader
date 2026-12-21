@@ -12,6 +12,7 @@ from collections import deque
 import devices
 import merge
 import stats
+import pending
 import storage
 
 log = logging.getLogger("wardrive.tui")
@@ -147,11 +148,21 @@ def _device_label(device, version):
     return "unknown"
 
 
-def list_pending_runs(local_dir):
-    """Runs whose upload is not complete, newest last."""
-    pending = []
+def list_pending_runs(local_dir, cfg=None):
+    """Runs that still need upload work, newest last.
+
+    With cfg, a finished run is pending again when a currently configured
+    uploader has not succeeded yet (credential backfill). Dry-run archives
+    are never listed. Without cfg, only unfinished non-dry-run archives count.
+    """
+    found = []
     if not os.path.isdir(local_dir):
-        return pending
+        return found
+    names = None
+    max_attempts = 10
+    if cfg is not None and hasattr(cfg, "getbool"):
+        names = pending.configured_uploader_names(cfg)
+        max_attempts = cfg.getint("upload", "max_attempts") or 10
     for device in sorted(os.listdir(local_dir)):
         dpath = os.path.join(local_dir, device)
         if not os.path.isdir(dpath):
@@ -159,15 +170,15 @@ def list_pending_runs(local_dir):
         for run in sorted(os.listdir(dpath)):
             rpath = os.path.join(dpath, run)
             meta = storage.load_meta(rpath)
-            if meta and not meta.get("upload_complete"):
-                pending.append({
+            if pending.run_is_pending(meta, names, max_attempts):
+                found.append({
                     "path": rpath,
                     "device": meta.get("device", device),
                     "stamp": meta.get("stamp", run),
                     "attempts": meta.get("attempts", 0),
                     "dry_run": bool(meta.get("dry_run")),
                 })
-    return pending
+    return found
 
 
 def service_results_from_meta(meta, uploader_names):
@@ -314,8 +325,8 @@ class TuiController:
     def snapshot(self):
         with self._lock:
             creds = credential_status(self.cfg)
-            archive = stats.local_stats(self.local_dir)
-            pending = list_pending_runs(self.local_dir)
+            archive = stats.local_stats(self.local_dir, self.cfg)
+            pending = list_pending_runs(self.local_dir, self.cfg)
             selected = None
             if self.devices and 0 <= self.selected < len(self.devices):
                 selected = self.devices[self.selected]
@@ -428,14 +439,13 @@ class TuiController:
         return self._start_job(dry_run=True)
 
     def start_process(self):
-        creds = credential_status(self.cfg)
-        required = self.cfg.getlist("upload", "required")
-        missing = [name for name in required
-                   if name in creds and not creds[name]["configured"]
-                   and creds[name]["enabled"]]
-        if missing:
-            self._set_error("missing credentials for: {}".format(", ".join(missing)))
+        allowed, message = pending.upload_gate(self.cfg)
+        if not allowed:
+            self._set_error(message)
             return False
+        if message:
+            self.append_log(message)
+            log.info("%s", message)
         return self._start_job(dry_run=False)
 
     def retry_pending(self):
@@ -636,7 +646,15 @@ class TuiController:
             if meta.get("upload_complete") or (
                     not self.manager.is_active() and meta.get("parts")):
                 required = set(self.cfg.getlist("upload", "required"))
-                ok_required = all(results.get(n) == "ok" for n in required) if required else True
+                # Blank-key required services are skipped, not treated as a
+                # failure. A configured required uploader that fails still is.
+                active_required = required & set(names)
+                if active_required:
+                    ok_required = all(results.get(n) == "ok" for n in active_required)
+                elif names:
+                    ok_required = any(results.get(n) == "ok" for n in names)
+                else:
+                    ok_required = False
                 if meta.get("upload_complete") and ok_required:
                     self._set_stage(STAGE_DONE, progress=1.0)
                 elif meta.get("attempts", 0) and not ok_required:
