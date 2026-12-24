@@ -8,7 +8,7 @@ Wants=network-online.target
 Type=simple
 # Run as root so we can mount/unmount the USB card freely.
 User=root
-ExecStart=__VENV_PYTHON__ __APP_DIR__/src/main.py
+ExecStart=__BIN__
 Restart=always
 RestartSec=5
 # Let the daemon manage its own mountpoints under /run.
