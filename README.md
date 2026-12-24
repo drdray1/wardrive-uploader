@@ -1,64 +1,60 @@
 # Wardrive Uploader
 
-A standalone, plug-and-walk-away appliance built on a **Raspberry Pi Zero W** with a
-**Pimoroni Scroll pHAT**. Insert an SD card full of wardrive logs, and it automatically
-finds them, merges + compresses them, uploads to **WiGLE** and **wdgowars**, and archives
-the originals — all signalled live on the little LED matrix. No keyboard, no monitor, no menu.
+`wardrive-uploader` copies WiGLE logs off an SD card, archives the originals, then merges, gzips, and uploads them to **WiGLE** and **wdgowars**. The card is only needed for the copy and the on-card archive. Merge and upload continue after the card is out.
 
-**Plug card in → wait a few seconds → unplug when it shows the ⬆ (safe to remove).** The
-merge and uploads finish on their own in the background, with the card already out.
+The runtime is one Rust binary. Python sources remain in `src/` until the hardware checklist below has passed. Do not run the old Python service and this binary against the same archive at the same time.
 
-Prefer a keyboard? An **SSH terminal UI** (`--tui`) does the same discover / archive / merge /
-upload flow on a Cardputer Zero or any Linux box with a USB SD reader — no Scroll pHAT, no
-I²C, and no systemd appliance required. See [SSH TUI](#ssh-tui-cardputer-zero--no-scroll-phat).
+Pick the section for the machine you are installing on:
 
-## Features
+- [Raspberry Pi Zero W](#raspberry-pi-zero-w) — automatic mode, boot service, optional Scroll pHAT
+- [Cardputer Zero and other arm64 Linux](#cardputer-zero-and-arm64-linux) — SSH TUI
+- [Mac](#mac) — TUI, or automatic LaunchAgent mode
 
-- **Minimal card time** — while the card is in, it only copies the logs off and archives the
-  originals (an instant rename), then says "safe to remove." Merge + upload happen after.
-- **Fast, low-memory merge** — streaming line-dedup, sized for a 512 MB Zero W.
-- **gzip + smart splitting** — uploads are gzipped (`~6–8×`) and capped per file, so even a
-  200 MB capture is usually a single upload per service.
-- **Parallel uploads** to WiGLE + wdgowars, **resumable** across failures and reboots
-  (per-part, per-service status tracked on disk). Add a service's API keys later
-  and already-archived runs **backfill** that service automatically.
-- **Live status** on the Scroll pHAT, plus an **idle ticker** showing local archive stats
-  (total networks captured, runs, last run) — no network calls.
-- **Two copies of every run** — archived on the card *and* permanently on the Pi.
-- **One-command install** + systemd service; runs headless on boot.
-- **SSH TUI** (`--tui`) for Cardputer Zero and other Linux boxes with no Scroll pHAT.
+Shared topics: [config](#config), [status](#status), [dry-run](#dry-run), and [hardware checks still outstanding](#hardware-checks-still-outstanding).
 
----
+Works with WiGLE-CSV cards from an **ESP32 Marauder** (WigleWifi-1.4) and a **Piglet** (WigleWifi-1.6). Use one card at a time.
 
-## What you need
+## What every install shares
+
+The normal install uses a prebuilt binary. The installer looks for an executable at `dist/<artifact>`:
+
+| Machine | Artifact in `dist/` |
+|---------|---------------------|
+| Pi Zero W, Raspberry Pi OS 32-bit | `wardrive-uploader-armv6-unknown-linux-gnueabihf` |
+| Cardputer Zero or other arm64 Linux | `wardrive-uploader-aarch64-unknown-linux-gnu` |
+| Mac, Apple Silicon | `wardrive-uploader-aarch64-apple-darwin` |
+| Mac, Intel | `wardrive-uploader-x86_64-apple-darwin` |
+
+`--from-source` builds `target/release/wardrive-uploader` with Cargo. Use that only for development. If neither the `dist/` artifact nor a release build is present, `install.sh` stops and says so.
+
+The card stage is the same on every device: find `.csv`, `.wiglecsv`, and `.log` files whose first line starts with `WigleWifi-`, copy them into the local archive, record a size and SHA-256 for each copy, move the originals into the card's `archive/<UTC-timestamp>/` folder, then release the card. Merge and upload run afterward. A failed upload retries every 10 minutes and again on the next start. Blank API keys skip that service; adding the keys later backfills runs that service has not uploaded.
+
+On start, the binary checks the config. An unreadable secrets file, a bad `archive.local_dir`, or a missing archive directory exits with a message that names the path. It does not print key values.
+
+## Raspberry Pi Zero W
+
+Automatic mode. The Pi boots, the service starts, and a card that is already in the reader is processed without being removed and inserted again.
+
+### What you need
 
 | Item | Notes |
 |------|-------|
-| Raspberry Pi Zero W | ARMv6, runs Raspberry Pi OS **Bookworm or Trixie 32‑bit** |
-| Pimoroni Scroll pHAT | [Adafruit #3017](https://www.adafruit.com/product/3017) — 11×5 **white** LEDs (no color) |
-| USB SD‑card reader | Plugs into the Pi's data **micro‑USB OTG** port (with an OTG adapter) |
-| Wi‑Fi | 2.4 GHz network the Pi can reach to upload |
-| WiGLE account | API token from <https://wigle.net/account> |
-| wdgowars account | API key from <https://wdgwars.pl/profile> *(optional / non‑blocking)* |
+| Raspberry Pi Zero W | ARMv6, Raspberry Pi OS Bookworm or Trixie 32-bit |
+| Pimoroni Scroll pHAT | Optional. 11×5 white LEDs, I²C address `0x74`. Without it, status goes to the journal. |
+| USB SD-card reader | Data micro-USB port, with an OTG adapter |
+| Wi-Fi | 2.4 GHz network the Pi can reach to upload |
+| WiGLE account | API name and token from <https://wigle.net/account> |
+| wdgowars account | API key from <https://wdgwars.pl/profile> (optional) |
 
-Works with WiGLE‑CSV cards from an **ESP32 Marauder** (WigleWifi‑1.4) and a **Piglet**
-(WigleWifi‑1.6). Use **one card at a time** — one device per card.
+### Wiring
 
----
+1. Seat the Scroll pHAT on the 40-pin header if you are using one.
+2. Plug the USB SD-card reader into the data micro-USB port.
+3. Power the Pi from the PWR micro-USB port.
 
-## Wiring
+### Install
 
-1. Seat the **Scroll pHAT** on the Pi's 40‑pin GPIO header (it uses I²C).
-2. Plug the **USB SD‑card reader** into the Pi's **data** micro‑USB port (the inner one,
-   via a micro‑USB‑OTG → USB‑A adapter).
-3. Power the Pi from the **PWR** micro‑USB port.
-
-Uploads go over the Pi's built‑in Wi‑Fi, so the single USB port is dedicated to the card
-reader.
-
----
-
-## Install
+Copy the ARMv6 artifact to `dist/wardrive-uploader-armv6-unknown-linux-gnueabihf` and make it executable, then:
 
 ```bash
 ssh <user>@wardrive-uploader.local
@@ -67,257 +63,260 @@ cd wardrive-uploader
 sudo ./install.sh
 ```
 
-The runtime is a Rust binary. Python sources remain in `src/` until the Pi and Mac hardware
-checklist has passed; do not run the old Python service and the new binary against the same
-archive at the same time.
+Development fallback, when you are building on the Pi or another machine:
 
-The installer is idempotent: it installs a prebuilt binary from `dist/` (or builds one with
-`--from-source`), enables I²C, disables desktop auto-mount of USB storage, creates the config
-and archive directory, and installs + starts the systemd service. It prompts for your
-WiGLE / wdgowars keys (you can skip and edit later). **If it enables I²C for the first time,
-reboot once** so the display lights up:
+```bash
+sudo ./install.sh --from-source
+```
+
+`sudo ./install.sh` installs the binary at `/usr/local/bin/wardrive-uploader`, installs `exfatprogs` and `i2c-tools`, enables I²C, adds a udev rule so the desktop does not auto-mount USB storage, creates the config and archive directory, and enables the systemd unit. It keeps an existing config. It prompts for API keys only when it creates a new one. If it enables I²C for the first time, reboot once:
 
 ```bash
 sudo reboot
 ```
 
----
+The unit starts `/usr/local/bin/wardrive-uploader` with no arguments, as root, after `network-online.target` and `time-sync.target`. `Restart=always`.
 
-## SSH TUI (Cardputer Zero / no Scroll pHAT)
+### Use
 
-Use this path when you SSH into an arm64 Linux device or a Mac, plug in a USB SD-card dongle,
-and want an interactive menu. The TUI works in a normal SSH session, including modest
-terminal sizes.
+1. Power the Pi. If a card is already in the reader, the service processes it at start.
+2. Otherwise insert a card. Leave it in until the Scroll pHAT shows the up arrow, or until the journal says `SAFE TO REMOVE card`.
+3. Pull the card. Merge and upload continue in the background.
 
-It does **not** need a Scroll pHAT, I²C, disabled desktop automount, or the background
-systemd service.
+| State | Scroll pHAT | Card needed? |
+|-------|-------------|:---:|
+| Idle | Scrolls local archive stats, or a dim dot if stats are off | — |
+| Scanning | Dot circling a ring | yes |
+| Copying | Comet sweeping right | yes |
+| Safe to remove | Up arrow | pull it now |
+| Merging | Dots growing 1→2→3 | no |
+| Uploading | Progress bar | no |
+| Success | Check, plus edge marks | no |
+| Upload failed | X, plus edge marks; retries in the background | no |
+| No logs found | Dim center dash | — |
 
-### Cardputer Zero setup
+On the success or error glyph, the left edge lit means WiGLE succeeded and the right edge lit means wdgowars succeeded.
+
+The Zero has no RTC. The service can copy and archive a card before the clock is trusted, but it waits before the first upload. If the clock is still wrong, the journal says `clock is still wrong` and the run stays pending. It does not count that wait as a failed upload attempt.
+
+`--test-display` cycles the panel states and exits:
+
+```bash
+sudo wardrive-uploader --test-display
+```
+
+### Paths and logs
+
+- Config: `/etc/wardrive-uploader/config.ini` (mode `600`)
+- Local archive: `/var/lib/wardrive-uploader/archive/<device>/<timestamp>/`
+- On the card: originals move to `archive/<UTC-timestamp>/`
+- Logs: `journalctl -u wardrive-uploader -f`
+- Status: `wardrive-uploader status`
+
+### Update and remove
+
+```bash
+cd wardrive-uploader
+git pull
+# Replace the file in dist/, or rebuild:
+sudo ./install.sh --from-source
+```
+
+```bash
+sudo ./uninstall.sh          # keeps config and archives
+sudo ./uninstall.sh --purge  # removes them
+```
+
+Uninstall also removes the USB automount udev rule.
+
+## Cardputer Zero and arm64 Linux
+
+SSH TUI. No Scroll pHAT, no I²C, and no systemd service.
+
+### Install
+
+Copy `wardrive-uploader-aarch64-unknown-linux-gnu` into `dist/` and make it executable.
+
+User install, no root:
 
 ```bash
 ssh <user>@cardputer-zero.local
 git clone https://github.com/drdray1/wardrive-uploader.git
 cd wardrive-uploader
-
-# User install: binary + ~/.config/wardrive-uploader/config.ini
-./install.sh --tui-only --from-source
-
-# Or system-wide config at /etc/wardrive-uploader (still no I2C / systemd):
-# sudo ./install.sh --tui-only
-# --no-appliance is an alias for --tui-only
+./install.sh --tui-only
 ```
 
-`--tui-only` skips I²C enable, the USB automount udev rule, Scroll pHAT packages, and the
-systemd unit. Desktop automount under `/media/...` or `/run/media/...` is fine: the TUI
-reuses an existing mount and does not mount the same card twice.
-
-Linux TUI installs still need `exfatprogs` for exFAT cards. macOS reads FAT and exFAT itself.
-
-### Run the TUI
+System install, still without I²C, the automount rule, or systemd:
 
 ```bash
-# Card already auto-mounted (typical desktop / Cardputer / Mac session):
-wardrive-uploader --tui
-
-# Need to mount an unmounted partition:
-sudo wardrive-uploader --tui
-
-# Start on a known mountpoint:
-wardrive-uploader --tui --path /media/$USER/WARDRIVE
-
-# Pending runs, last result, and whether credentials are configured:
-wardrive-uploader status
+sudo ./install.sh --tui-only
 ```
 
-User installs read `~/.config/wardrive-uploader/config.ini` when `/etc/wardrive-uploader/config.ini`
-is absent. `WARDRIVE_CONFIG` overrides both.
+`--no-appliance` is the same as `--tui-only`. Add `--from-source` to build instead of using `dist/`.
 
-### TUI keys
+The user install writes `~/.local/bin/wardrive-uploader`, `~/.config/wardrive-uploader/config.ini`, and `~/.local/share/wardrive-uploader/archive`. The system TUI install writes `/usr/local/bin/wardrive-uploader` and uses `/etc/wardrive-uploader/config.ini` plus `/var/lib/wardrive-uploader/archive`.
+
+Linux still needs `exfatprogs` for exFAT cards. A root `--tui-only` install installs that package. A user install does not run apt.
+
+Desktop automount under `/media/...` or `/run/media/...` is fine. The TUI reuses an existing mount.
+
+### Run
+
+The TUI needs a terminal.
+
+```bash
+# User install:
+~/.local/bin/wardrive-uploader --tui
+
+# Card already mounted:
+wardrive-uploader --tui
+
+# Unmounted partition, if this user cannot mount it:
+sudo wardrive-uploader --tui
+
+# Start on a directory:
+wardrive-uploader --tui --path /media/$USER/WARDRIVE
+```
+
+`--path` requires `--tui`.
 
 | Key | Action |
 |-----|--------|
 | `r` | Refresh USB / removable volumes |
-| `j` / `k` or arrows | Select a partition |
+| `j` / `k` or arrows | Select a volume |
 | `Enter` / `s` | Scan the selection and preview WiGLE files |
-| `p` | Type a mounted path instead of a device node |
-| `d` | Dry run: copy + merge locally; leave originals on the card; no upload |
-| `u` | Process & upload: copy, archive originals into `oncard_folder`, sync/unmount, then merge + gzip + upload |
-| `t` | Retry pending / failed uploads |
-| `q` | Quit (pending uploads resume the next time the TUI starts) |
+| `d` | Dry run: copy and merge locally; leave originals on the card; no upload |
+| `u` | Copy, archive originals on the card, release the volume, then merge and upload |
+| `t` | Retry pending uploads |
+| `q` or Esc | Quit. Pending uploads resume the next time the TUI starts |
 
-The header shows whether WiGLE and wdgowars credentials are **configured** or **missing**
-(never the key values), plus local archive stats and any pending runs. After a successful
-process run the TUI prints **Safe to remove card** once the volume is synced and unmounted.
-If unmount needs extra permission, it tells you to eject first.
+The header shows WiGLE and wdgowars as configured, missing, or disabled. It never prints the key values. After a process run, the TUI says the card is safe to remove only after the volume is released. If it cannot unmount, it tells you to eject first.
 
-Stages: Scanning → Copying → Safe to remove → Merging → Uploading (progress bar) → Done/Error,
-with per-service WiGLE vs wdgowars results and a live log pane.
+## Mac
 
-The original appliance flags (`--once`, `--dry-run`, `--test-display`, and the systemd
-service) are unchanged.
+macOS has no Scroll pHAT. Use the TUI when you want a menu, or the LaunchAgent when you want the Mac to handle a card on its own.
 
----
+### TUI install and usage
 
-## Configure
+Copy the matching Mac artifact into `dist/` and make it executable:
 
-Secrets live only in `/etc/wardrive-uploader/config.ini` (mode `600`) — never in this repo.
+- Apple Silicon: `dist/wardrive-uploader-aarch64-apple-darwin`
+- Intel: `dist/wardrive-uploader-x86_64-apple-darwin`
 
-- **WiGLE token:** <https://wigle.net/account> → *Show my token* → copy **API Name** and
-  **API Token** into the `[wigle]` section.
-- **wdgowars key:** <https://wdgwars.pl/profile> → *Generate API key* → put it in `[wdgowars]`.
+```bash
+git clone https://github.com/drdray1/wardrive-uploader.git
+cd wardrive-uploader
+./install.sh --tui-only
+~/.local/bin/wardrive-uploader --tui
+```
 
-Key options (see `config.example.ini` for the full list):
+`--from-source` is the development fallback. The user install writes:
+
+- Binary: `~/.local/bin/wardrive-uploader`
+- Config: `~/.config/wardrive-uploader/config.ini`
+- Archive: `~/.local/share/wardrive-uploader/archive`
+
+macOS mounts removable cards under `/Volumes`. The TUI lists those volumes, reuses a mount that is already there, and after a process run unmounts and ejects the card. The keys are the same as the Linux TUI. `--tui --path /Volumes/WARDRIVE` starts on a known volume.
+
+`wardrive-uploader status` uses the same config search order as on Linux.
+
+### Automatic LaunchAgent
+
+Without `--tui-only`, `install.sh` on a Mac installs the user LaunchAgent. The installer refuses to do that unless it is run as root:
+
+```bash
+sudo ./install.sh
+```
+
+That copies the binary to `~/.local/bin/wardrive-uploader`, creates the user config and archive if they are missing, writes `~/Library/LaunchAgents/com.wardrive.uploader.plist`, and loads it. The agent runs the binary with no arguments, starts at login (`RunAtLoad`), and is kept alive.
+
+At login the agent looks for a card that is already mounted. A card left in the reader is processed without being unplugged. Later inserts are picked up while the agent is running. A volume with no WiGLE logs is ignored and logged.
+
+After a successful copy and on-card archive, the agent ejects the card. Only then does it log `SAFE TO REMOVE card` and post a notification with that meaning. If eject fails, it logs that the card is not safe to remove yet, and it does not send the safe notification.
+
+Logs: `~/Library/Logs/wardrive-uploader.log`
+
+Remove the agent, keeping config and archives:
+
+```bash
+./uninstall.sh
+```
+
+`./uninstall.sh --purge` also removes the user config and archive.
+
+## Config
+
+Search order:
+
+1. `WARDRIVE_CONFIG`, if set
+2. `/etc/wardrive-uploader/config.ini`, if that file exists
+3. `~/.config/wardrive-uploader/config.ini`, if that file exists
+4. Otherwise `/etc/wardrive-uploader/config.ini`, using built-in defaults
+
+Secrets stay in the config file, mode `600`. See `config.example.ini` for every key.
+
+- WiGLE: <https://wigle.net/account> → Show my token → `[wigle]` `api_name` and `api_token`
+- wdgowars: <https://wdgwars.pl/profile> → `[wdgowars]` `api_key`
 
 | Option | Meaning |
 |--------|---------|
-| `[upload] required` | Uploaders that **must** succeed **when configured** (default `wigle`; wdgowars is best‑effort). Blank keys are skipped, not a failure. |
-| `[upload] max_upload_mb` / `gzip` / `gzip_level` | Per‑file cap (default 55), gzip on/off (default on, caps the *compressed* size), and gzip level 1–9 (default 6 — the speed/size sweet spot on ARMv6). |
-| `[upload] retries` / `max_attempts` | Per‑pass retries (default 3) and background retry passes before giving up (default 10). |
-| `[merge] dedup` | `lines` (fast exact‑line, default), `none` (concatenate), or `fields` (MAC+FirstSeen, smallest/slowest). |
-| `[wdgowars] min_interval_seconds` | Cooldown the uploader waits between wdgowars uploads (default 60). |
-| `[archive] oncard_folder` | Folder created on the card for uploaded originals (default `archive`). |
-| `[archive] local_dir` | Permanent copy kept on the Pi (default `/var/lib/wardrive-uploader/archive`). |
-| `[archive] retention_runs` / `retention_mb` | Prune oldest local runs so the Pi never fills up. Each is independent; `0` = unlimited (default prunes by total size only). |
-| `[display] brightness` / `rotate` | Panel brightness (0–255, scales the whole UI) and `180` if mounted upside‑down. |
-| `[stats] enabled` / `refresh_minutes` | Scroll local archive stats (networks/runs/last) when idle (default on; also refreshes after each run). |
+| `[upload] required` | Services that must succeed when they are configured. Default `wigle`. A configured service with blank keys is skipped, not failed. |
+| `[upload] max_upload_mb` / `gzip` / `gzip_level` | Per-file cap (default 55), gzip on by default, gzip level default 6 |
+| `[upload] retries` / `max_attempts` | Retries inside one pass (default 3) and background passes before giving up (default 10) |
+| `[merge] dedup` | `lines` (default), `none`, or `fields` |
+| `[wdgowars] min_interval_seconds` | Cooldown between wdgowars uploads (default 60) |
+| `[archive] oncard_folder` | Folder on the card for originals (default `archive`) |
+| `[archive] local_dir` | Permanent archive. Pi appliance default `/var/lib/wardrive-uploader/archive`. User installs rewrite this to `~/.local/share/wardrive-uploader/archive`. |
+| `[archive] retention_runs` / `retention_mb` | Independent limits. `0` means unlimited. Default is size-only, 500 MB. |
+| `[display] brightness` / `rotate` | Scroll pHAT brightness and `180` if the panel is upside down |
+| `[stats] enabled` / `refresh_minutes` | Idle stats ticker. Default on, every 15 minutes. Local only. |
 
-> wdgowars uses its documented REST API (`POST /api/upload-csv`, header `X-API-Key`, field
-> `file`, 60 MB cap, `.gz` accepted). It's non‑blocking by default, so even if it has a hiccup
-> WiGLE still succeeds and your logs are safe in the archives.
+You can leave either service's keys blank. When you add them later, the next start, or `t` in the TUI, backfills runs that service has not uploaded. A service that already succeeded is not sent again.
 
-You can leave either service's keys blank. As long as **one** enabled uploader has
-credentials, uploads go to that service and the log notes the one that was skipped.
-When you add the missing keys later (no need to flip `enabled` or edit `required`),
-the next launch — or `t` in the TUI — backfills every archived run that service
-hasn't successfully uploaded yet. A service that already succeeded is not sent
-again. Dry-run archives stay local and are not queued for a live upload.
-
----
-
-## Usage
-
-1. Power the Pi. When idle it scrolls your stats (or a dim dot if stats are off/unavailable).
-2. Insert a card. The card is only needed for a few seconds — long enough to copy
-   the logs off and archive the originals. Then it shows the **eject ⬆** and the
-   rest (merge + upload) happens in the background while the card is already out.
-
-| State | Scroll pHAT shows | Card needed? |
-|-------|-------------------|:---:|
-| Idle / waiting | Scrolls local archive stats (e.g. `NETS 2239616  RUNS 9  LAST 26053`), or a dim dot if stats are off | — |
-| Scanning card | Dot circling a ring | yes |
-| Copying logs off | Bright comet sweeping right | yes |
-| **Safe to remove** | Steady **⬆** arrow, gentle pulse | **pull it now** |
-| Merging (background) | Dots growing 1→2→3 | no |
-| Uploading (background) | **Progress bar** filling left→right | no |
-| ✅ Success | Bright **✓** + side bars (see below) | no |
-| ❌ Upload failed | Bright **✗** + side bars; auto‑retries | no |
-| No logs found | Dim steady centre dash | — |
-
-**Which service uploaded?** On the ✓/✗ result, the two edge columns are per‑service
-flags: **left edge lit = WiGLE OK**, **right edge lit = wdgowars OK**. So ✓ with both
-edges lit = both succeeded; ✓ with only the left edge = WiGLE went up but wdgowars
-didn't (it'll keep retrying in the background).
-
-3. As soon as you see the **⬆**, pull the card and insert the next one — you don't
-   have to wait for the upload. Originals are archived on the card *before* upload,
-   so a failed upload never strands your logs; it just retries (every 10 min, and on
-   reboot) until it succeeds or hits `max_attempts`.
-
----
-
-## Where your files go
-
-- **On the card:** uploaded originals are moved to `…/archive/<UTC-timestamp>/`, leaving the
-  wardrive folder empty.
-- **On the Pi:** a permanent copy of the originals (`sources/`) + the merged part file(s) + a
-  `meta.json` (device, version, row counts, per‑part upload results) under
-  `/var/lib/wardrive-uploader/archive/<device>/<ts>/`.
-- **Logs:** `journalctl -u wardrive-uploader -f`
-
----
-
-## Updating
+## Status
 
 ```bash
-cd wardrive-uploader
-git pull
-sudo ./install.sh --from-source
-sudo systemctl restart wardrive-uploader
+wardrive-uploader status
 ```
 
----
+Prints whether WiGLE and wdgowars are configured, missing, or disabled, the local archive counts, pending runs, and the last result. It does not print API names, tokens, or keys. The same startup config check runs first. An empty archive is a normal result.
+
+## Dry-run
+
+```bash
+sudo wardrive-uploader --dry-run /dev/sda1
+```
+
+Copies the logs into the local archive and merges them. It does not move the originals on the card and does not upload. Dry-run archives are not queued for a later live upload.
+
+`--once DEV` processes one device node, waits for the background upload, and exits.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
-| Display stays dark | `i2cdetect -y 1` should show `74`. If not, enable I²C (`sudo raspi-config`) and **reboot**. |
-| `scrollphat` import error | Harmless — the built‑in `smbus2` fallback driver takes over. Status still shows. |
-| Card not detected / won't mount | Ensure it's FAT32/exFAT/ext4; `exfatprogs` is installed by the installer. Check `dmesg`. |
-| "No logs found" but logs are there | It matches `.csv`/`.wiglecsv`/`.log` with a `WigleWifi-` first line. Logs inside `archive/` or `combined/` (or `[scan] exclude_dirs`) are skipped by design. |
-| Uploads fail with auth error | Re‑check WiGLE API **name + token** in `/etc/wardrive-uploader/config.ini`. |
-| `413 Payload Too Large` | Uploads are gzipped + capped at `[upload] max_upload_mb` (55) and auto‑split; if it still trips, lower that value. |
-| wdgowars `429` / cooldown | Expected — it self‑paces `min_interval_seconds` (default 60) between uploads. |
-| Uploads fail, clock looks wrong | Zero W has no RTC — give it a minute on Wi‑Fi to sync NTP (`timedatectl`). |
-| Want to test without a card | `sudo wardrive-uploader --test-display` cycles every status. |
-| Dry run a real card | `sudo wardrive-uploader --dry-run /dev/sda1` (no upload, no archive). |
-| Check pending uploads | `wardrive-uploader status` (never prints API keys). |
-| TUI: card unmounted and not root | Re-run with `sudo`, or mount the card first (`/media` / `/run/media` is reused as-is). |
-| TUI: no Scroll pHAT / I²C | Expected on Cardputer Zero. `--tui` never opens I²C; appliance mode falls back to a no-op display. |
-| Want TUI only, no appliance | `./install.sh --tui-only` (or `--no-appliance`). Does not enable I²C or install systemd. |
+| Installer says no prebuilt binary | Put the matching artifact in `dist/` and make it executable, or re-run with `--from-source`. |
+| `archive directory is missing` | Create the directory named in the message, or re-run the installer. The binary does not create a missing archive directory at start. |
+| Display stays dark | `i2cdetect -y 1` should show `74`. Enable I²C and reboot. With no panel, the service keeps running and logs status. |
+| Card not detected on the Pi | Use FAT32, exFAT, or ext. The appliance installer installs `exfatprogs`. Check `dmesg`. |
+| No logs found, but logs are there | The first line must start with `WigleWifi-`. Files under `archive/`, `combined/`, or `[scan] exclude_dirs` are skipped. macOS `._` files are skipped. |
+| Upload auth error | Check the WiGLE API name and token, or the wdgowars key, in the config file for that install. |
+| `413` | Lower `[upload] max_upload_mb`. |
+| Clock still wrong on the Zero | Wait for NTP (`timedatectl`). The journal says `clock is still wrong` until the upload can start. |
+| TUI says it needs a terminal | Run it over SSH with a TTY, or in a local terminal. |
+| TUI cannot mount the card | On Linux, re-run with `sudo`, or mount the card first. On a Mac, `/Volumes` mounts are reused. |
+| Mac automatic mode ignores the card | The agent skips a volume that has no WiGLE logs. |
 
----
+## Hardware checks still outstanding
 
-## How it works
+`cargo test` covers the offline behavior. These checks still need the real machines before a release is called done:
 
-```
- CARD MOUNTED (seconds)                    BACKGROUND (card already removed)
-┌───────────────────────────────┐        ┌──────────────────────────────────────┐
-│ MOUNT ▶ DISCOVER ▶ COPY to Pi  │        │ MERGE ▶ UPLOAD(WiGLE+wdgowars,retry)  │
-│        ▶ archive on card       │──────▶ │   ▶ update meta ▶ ✓/✗                  │
-│        ▶ unmount ▶ ⬆ SAFE      │ enqueue│   (retries every 10 min + on reboot)  │
-└───────────────────────────────┘        └──────────────────────────────────────┘
-```
+- Pi Zero W: boot with the service enabled and a card already inserted; Scroll pHAT states, including with the panel detached; pull the card at the safe-to-remove arrow; power loss during copy; boot with the clock unset; `wardrive-uploader status`
+- Mac: TUI insert and eject; LaunchAgent with the card already mounted at login; `SAFE TO REMOVE card` in `~/Library/Logs/wardrive-uploader.log` and the notification; a failed eject must not say the card is safe
+- Release binaries: the Pi artifact must be ARMv6 (`Tag_CPU_arch: v6`) and must not require a glibc newer than Bookworm's 2.36. Also ship the arm64 Linux, Apple Silicon, and Intel Mac artifacts.
 
-- **Discovery** scans the whole card for `.csv` / `.wiglecsv` / `.log` files whose first line
-  starts with `WigleWifi-` (Marauder writes `wardrive_*.log`), so it finds logs regardless of
-  folder. OS metadata/trash dirs and macOS `._` sidecar files are ignored automatically.
-- **Card time is minimized**: while mounted it only *copies* the logs to the Pi and
-  moves the originals into the on‑card `archive/` (an instant same‑filesystem rename),
-  then unmounts and tells you it's safe to remove. The slow **merge and upload run
-  afterwards**, off‑card.
-- **Merge** streams the logs together, de‑duping (default `[merge] dedup = lines`: drop
-  byte‑identical rows, fast + constant‑memory; or `none`/`fields`), then writes **gzipped,
-  size‑capped parts** (`.csv.gz`, default ≤55 MB each — wdgowars caps at 60 MB, WiGLE at
-  ~180 MiB; both accept gzip). gzip shrinks WiGLE CSV ~6–8×, so a typical capture — even a
-  200 MB one — fits in **a single part / single upload**. Marauder writes WigleWifi‑1.4 and
-  Piglet 1.6; one card = one device so no mixing (a 1.4→1.6 normalizer exists for safety).
-- **Uploads** run the two services **in parallel** (one thread each). wdgowars enforces a
-  cooldown, so its thread self‑paces (`[wdgowars] min_interval_seconds`, default 60) — only
-  relevant when a capture is big enough to need multiple parts. Per‑part, per‑service success
-  is tracked in `meta.json`, so retries only re‑send what actually failed.
-- **Durable uploads**: each run's status is tracked in `meta.json`. Failed/incomplete
-  uploads are re‑queued automatically (periodically and on reboot) until they succeed
-  or hit `max_attempts`, so a flaky network never loses data. Attempts are counted
-  **per uploader**, so adding WiGLE keys after a wdgowars-only run (or the reverse)
-  backfills just the new service — an older `upload_complete: true` or a used-up
-  `attempts` counter does not block it, and the service that already returned
-  `ok: true` is not uploaded again.
-
-Run the offline tests with `cargo test`. The older Python tests remain available with
-`python3 tests/test_merge.py`, `python3 tests/test_tui.py`, and `python3 tests/test_upload.py`
-until the Python sources are removed.
-
-Release binaries are built for `arm-unknown-linux-gnueabihf` (Pi Zero W),
-`aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-apple-darwin`.
-The Pi binary must report `Tag_CPU_arch: v6` and must not require a glibc newer than
-Bookworm's 2.36. Hardware checks on a real Pi Zero W and a Mac are still required
-before calling a release done.
-
----
-
-## Credits / License
+## License
 
 Built for archiving wardrive logs from ESP32 Marauder and Piglet devices.
 Uploads to [WiGLE](https://wigle.net) and [wdgowars](https://wdgwars.pl).
-Licensed under the MIT License — see [LICENSE](LICENSE).
+Licensed under the MIT License. See [LICENSE](LICENSE).
