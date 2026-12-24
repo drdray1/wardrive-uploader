@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>AllDisksAndPartitions</key>
+  <array>
+    <dict>
+      <key>DeviceIdentifier</key>
+      <string>disk0</string>
+      <key>Internal</key>
+      <true/>
+      <key>WholeDisk</key>
+      <true/>
+      <key>Content</key>
+      <string>GUID_partition_scheme</string>
+    </dict>
+    <dict>
+      <key>DeviceIdentifier</key>
+      <string>disk4s1</string>
+      <key>Internal</key>
+      <false/>
+      <key>Removable</key>
+      <true/>
+      <key>Ejectable</key>
+      <true/>
+      <key>WholeDisk</key>
+      <false/>
+      <key>FilesystemType</key>
+      <string>msdos</string>
+      <key>VolumeName</key>
+      <string>WARDRIVE</string>
+      <key>MountPoint</key>
+      <string>/Volumes/WARDRIVE</string>
+      <key>Size</key>
+      <integer>31914983424</integer>
+    </dict>
+    <dict>
+      <key>DeviceIdentifier</key>
+      <string>disk5s1</string>
+      <key>Internal</key>
+      <false/>
+      <key>Removable</key>
+      <true/>
+      <key>WholeDisk</key>
+      <false/>
+      <key>FilesystemType</key>
+      <string>exfat</string>
+      <key>VolumeName</key>
+      <string>PIGLET</string>
+      <key>Size</key>
+      <integer>8000000000</integer>
+    </dict>
+  </array>
+</dict>
+</plist>

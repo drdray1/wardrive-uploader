@@ -67,9 +67,13 @@ cd wardrive-uploader
 sudo ./install.sh
 ```
 
-The installer is idempotent and does everything: apt deps, a Python virtualenv, enables I²C,
-disables desktop auto-mount of USB storage (so the service owns the card, not the file
-manager), creates the config, and installs + starts the systemd service. It prompts for your
+The runtime is a Rust binary. Python sources remain in `src/` until the Pi and Mac hardware
+checklist has passed; do not run the old Python service and the new binary against the same
+archive at the same time.
+
+The installer is idempotent: it installs a prebuilt binary from `dist/` (or builds one with
+`--from-source`), enables I²C, disables desktop auto-mount of USB storage, creates the config
+and archive directory, and installs + starts the systemd service. It prompts for your
 WiGLE / wdgowars keys (you can skip and edit later). **If it enables I²C for the first time,
 reboot once** so the display lights up:
 
@@ -81,9 +85,9 @@ sudo reboot
 
 ## SSH TUI (Cardputer Zero / no Scroll pHAT)
 
-Use this path when you SSH into an arm64 Linux device, plug in a USB SD-card dongle, and
-want an interactive menu. The TUI is stdlib `curses` (nothing extra to compile) and works
-in a normal SSH session, including modest terminal sizes.
+Use this path when you SSH into an arm64 Linux device or a Mac, plug in a USB SD-card dongle,
+and want an interactive menu. The TUI works in a normal SSH session, including modest
+terminal sizes.
 
 It does **not** need a Scroll pHAT, I²C, disabled desktop automount, or the background
 systemd service.
@@ -95,8 +99,8 @@ ssh <user>@cardputer-zero.local
 git clone https://github.com/drdray1/wardrive-uploader.git
 cd wardrive-uploader
 
-# User install: venv + ~/.config/wardrive-uploader/config.ini
-./install.sh --tui-only
+# User install: binary + ~/.config/wardrive-uploader/config.ini
+./install.sh --tui-only --from-source
 
 # Or system-wide config at /etc/wardrive-uploader (still no I2C / systemd):
 # sudo ./install.sh --tui-only
@@ -107,34 +111,22 @@ cd wardrive-uploader
 systemd unit. Desktop automount under `/media/...` or `/run/media/...` is fine: the TUI
 reuses an existing mount and does not mount the same card twice.
 
-If `python3-venv` is missing:
-
-```bash
-sudo apt-get install python3-venv python3-pip exfatprogs
-```
-
-Lightweight venv without the installer:
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install requests pyudev
-mkdir -p ~/.config/wardrive-uploader ~/.local/share/wardrive-uploader/archive
-cp config.example.ini ~/.config/wardrive-uploader/config.ini
-chmod 600 ~/.config/wardrive-uploader/config.ini
-# Point [archive] local_dir at the user archive path above, then add API keys.
-```
+Linux TUI installs still need `exfatprogs` for exFAT cards. macOS reads FAT and exFAT itself.
 
 ### Run the TUI
 
 ```bash
-# Card already auto-mounted (typical desktop / Cardputer session):
-.venv/bin/python src/main.py --tui
+# Card already auto-mounted (typical desktop / Cardputer / Mac session):
+wardrive-uploader --tui
 
 # Need to mount an unmounted partition:
-sudo .venv/bin/python src/main.py --tui
+sudo wardrive-uploader --tui
 
 # Start on a known mountpoint:
-.venv/bin/python src/main.py --tui --path /media/$USER/WARDRIVE
+wardrive-uploader --tui --path /media/$USER/WARDRIVE
+
+# Pending runs, last result, and whether credentials are configured:
+wardrive-uploader status
 ```
 
 User installs read `~/.config/wardrive-uploader/config.ini` when `/etc/wardrive-uploader/config.ini`
@@ -249,6 +241,7 @@ didn't (it'll keep retrying in the background).
 ```bash
 cd wardrive-uploader
 git pull
+sudo ./install.sh --from-source
 sudo systemctl restart wardrive-uploader
 ```
 
@@ -266,8 +259,9 @@ sudo systemctl restart wardrive-uploader
 | `413 Payload Too Large` | Uploads are gzipped + capped at `[upload] max_upload_mb` (55) and auto‑split; if it still trips, lower that value. |
 | wdgowars `429` / cooldown | Expected — it self‑paces `min_interval_seconds` (default 60) between uploads. |
 | Uploads fail, clock looks wrong | Zero W has no RTC — give it a minute on Wi‑Fi to sync NTP (`timedatectl`). |
-| Want to test without a card | `sudo .venv/bin/python src/main.py --test-display` cycles every status. |
-| Dry run a real card | `sudo .venv/bin/python src/main.py --dry-run /dev/sda1` (no upload, no archive). |
+| Want to test without a card | `sudo wardrive-uploader --test-display` cycles every status. |
+| Dry run a real card | `sudo wardrive-uploader --dry-run /dev/sda1` (no upload, no archive). |
+| Check pending uploads | `wardrive-uploader status` (never prints API keys). |
 | TUI: card unmounted and not root | Re-run with `sudo`, or mount the card first (`/media` / `/run/media` is reused as-is). |
 | TUI: no Scroll pHAT / I²C | Expected on Cardputer Zero. `--tui` never opens I²C; appliance mode falls back to a no-op display. |
 | Want TUI only, no appliance | `./install.sh --tui-only` (or `--no-appliance`). Does not enable I²C or install systemd. |
@@ -310,8 +304,15 @@ sudo systemctl restart wardrive-uploader
   `attempts` counter does not block it, and the service that already returned
   `ok: true` is not uploaded again.
 
-Run the offline tests with `python3 tests/test_merge.py`, `python3 tests/test_tui.py`,
-and `python3 tests/test_upload.py`.
+Run the offline tests with `cargo test`. The older Python tests remain available with
+`python3 tests/test_merge.py`, `python3 tests/test_tui.py`, and `python3 tests/test_upload.py`
+until the Python sources are removed.
+
+Release binaries are built for `arm-unknown-linux-gnueabihf` (Pi Zero W),
+`aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, and `x86_64-apple-darwin`.
+The Pi binary must report `Tag_CPU_arch: v6` and must not require a glibc newer than
+Bookworm's 2.36. Hardware checks on a real Pi Zero W and a Mac are still required
+before calling a release done.
 
 ---
 

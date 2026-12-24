@@ -1,0 +1,86 @@
+{
+  "blockdevices": [
+    {
+      "name": "mmcblk0",
+      "path": "/dev/mmcblk0",
+      "type": "disk",
+      "tran": "mmc",
+      "rm": false,
+      "hotplug": false,
+      "fstype": null,
+      "children": [
+        {
+          "name": "mmcblk0p1",
+          "path": "/dev/mmcblk0p1",
+          "type": "part",
+          "fstype": "vfat",
+          "label": "boot",
+          "size": 268435456,
+          "mountpoint": "/boot/firmware",
+          "rm": false
+        },
+        {
+          "name": "mmcblk0p2",
+          "path": "/dev/mmcblk0p2",
+          "type": "part",
+          "fstype": "ext4",
+          "label": "rootfs",
+          "size": 32000000000,
+          "mountpoint": "/",
+          "rm": false
+        }
+      ]
+    },
+    {
+      "name": "sda",
+      "path": "/dev/sda",
+      "type": "disk",
+      "tran": "usb",
+      "rm": true,
+      "hotplug": true,
+      "fstype": null,
+      "children": [
+        {
+          "name": "sda1",
+          "path": "/dev/sda1",
+          "type": "part",
+          "fstype": "vfat",
+          "label": "WARDRIVE",
+          "size": 31914983424,
+          "mountpoint": "/media/pi/WARDRIVE",
+          "rm": true
+        }
+      ]
+    },
+    {
+      "name": "sdb",
+      "path": "/dev/sdb",
+      "type": "disk",
+      "tran": "usb",
+      "rm": true,
+      "hotplug": true,
+      "children": [
+        {
+          "name": "sdb1",
+          "path": "/dev/sdb1",
+          "type": "part",
+          "fstype": "exfat",
+          "label": null,
+          "size": 8000000000,
+          "mountpoint": null,
+          "rm": true
+        }
+      ]
+    },
+    {
+      "name": "vda",
+      "path": "/dev/vda",
+      "type": "disk",
+      "tran": "virtio",
+      "rm": false,
+      "fstype": "ext4",
+      "mountpoint": "/",
+      "size": 1000
+    }
+  ]
+}

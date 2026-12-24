@@ -1,3 +1,6 @@
+# Rust build output
+/target/
+
 # Python venv created by install.sh
 .venv/
 __pycache__/
